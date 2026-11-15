@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Segredos
+.env
+.streamlit/secrets.toml
+
+# Exportações e artefatos locais
+alquilerradar_*.csv
+alquilerradar_*.xlsx
+*.log
+
+# Editores / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
