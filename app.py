@@ -15,7 +15,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from core import access, checklist, costs, references
+from core import access, checklist, costs, extract, fetch, references
 from core.filters import (
     BATH_OPTIONS,
     BEDROOM_OPTIONS,
@@ -424,6 +424,46 @@ def checklist_section(demo: bool) -> None:
                 f"{len(checklist.all_ids())} itens completos.", icon=":material/lock:")
 
 
+def scrape_test_section() -> None:
+    st.markdown("#### Teste: anúncios do Pisos.com")
+    st.caption("Experimental. Cole o link de uma busca feita no Pisos.com (copiado da barra do navegador, "
+               "já com seus filtros). O painel baixa essa página a partir do servidor e lista os anúncios "
+               "encontrados, do menor para o maior preço, com o link direto para cada um.")
+    with st.form("scrape_test", border=False):
+        url = st.text_input("Link da busca no Pisos.com", placeholder="https://www.pisos.com/...")
+        go = st.form_submit_button("Buscar anúncios", type="primary", icon=":material/search:")
+    if not go:
+        return
+    with st.spinner("Baixando a página do portal…"):
+        res = fetch.fetch(url.strip())
+    if not res.ok:
+        st.error(f"**Não deu certo.** {res.problem}", icon=":material/block:")
+        if res.html:
+            st.download_button("Baixar a página recebida", res.html.encode("utf-8"), "pisos_recebido.html",
+                               "text/html", help="Envie este arquivo para ajustarmos o leitor.")
+        return
+    items, method = extract.extract(res.html, res.url)
+    st.success(f"Página recebida (HTTP {res.status}, {res.seconds:.1f}s).", icon=":material/check_circle:")
+    st.download_button("Baixar a página recebida", res.html.encode("utf-8"), "pisos_recebido.html", "text/html",
+                       help="Envie este arquivo para ajustarmos o leitor ao formato real do portal.")
+    if not items:
+        st.warning("A página chegou, mas o leitor genérico não reconheceu anúncios nela. "
+                   "Baixe a página acima e me envie para eu ajustar o leitor.", icon=":material/help:")
+        return
+    st.caption(f"{len(items)} anúncio(s) lidos por {method}, ordenados do menor para o maior preço. "
+               "Confira sempre os dados no anúncio original.")
+    st.dataframe(
+        pd.DataFrame([{"Preço (€/mês)": x.price, "Anúncio": x.title, "m²": x.size_m2, "Quartos": x.bedrooms,
+                       "Banheiros": x.bathrooms, "Link": x.url} for x in items]),
+        hide_index=True, use_container_width=True,
+        column_config={
+            "Preço (€/mês)": st.column_config.NumberColumn(format="%.0f €"),
+            "m²": st.column_config.NumberColumn(format="%.0f"),
+            "Link": st.column_config.LinkColumn("Abrir anúncio", display_text="Abrir no Pisos.com ↗"),
+        },
+    )
+
+
 def footer() -> None:
     html_block(
         '<div class="ar-foot">O AlquilerRadar España não coleta, armazena nem verifica anúncios: os botões abrem '
@@ -457,7 +497,9 @@ def main() -> None:
                 "editar a calculadora e ver o checklist completo, entre com seu código de acesso na barra lateral.",
                 icon=":material/visibility:")
 
-    tab_portals, tab_costs, tab_check = st.tabs(["Buscar nos portais", "Custo de entrada", "Checklist antigolpe"])
+    names = ["Buscar nos portais", "Custo de entrada", "Checklist antigolpe"]
+    tabs = st.tabs(names if demo else names + ["Teste: anúncios"])
+    tab_portals, tab_costs, tab_check = tabs[:3]
     with tab_portals:
         reference_box(f)
         portals_section(f)
@@ -465,6 +507,9 @@ def main() -> None:
         cost_section(f, demo)
     with tab_check:
         checklist_section(demo)
+    if not demo:
+        with tabs[3]:
+            scrape_test_section()
     footer()
 
 

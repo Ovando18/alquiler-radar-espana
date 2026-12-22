@@ -35,6 +35,14 @@ montador (`build`) em `core/portals.py` e só os filtros que não cabem na URL c
 | Idealista | Confirmado (versão `/pt/`, ordenado por menor preço) | Elche / Elx, Madrid | preço mínimo e máximo; quartos 2, 3 e 4+ |
 | Demais portais | Aguardando link de exemplo | — | — |
 
+## Teste de coleta (experimental)
+
+Com código de acesso, a aba **Teste: anúncios** recebe um link de busca do Pisos.com copiado do
+navegador, baixa a página a partir do servidor (conexão direta, sem proxy pago) e lista os
+anúncios encontrados do menor para o maior preço, com o link para o anúncio original. Se o portal
+bloquear, o painel diz isso e não mostra dados inventados. O botão "Baixar a página recebida"
+salva o HTML para ajustarmos o leitor ao formato real do portal.
+
 ## Estrutura
 
 ```

@@ -18,11 +18,11 @@ ELCHE = SearchFilters(community="Comunitat Valenciana", province="Alicante", cit
 
 
 # --- Etapa 1: sem coleta -------------------------------------------------------------
-def test_no_scraping_code_left():
+def test_no_paid_proxy_or_impersonation():
     root = Path(__file__).resolve().parents[1]
     sources = [p.read_text(encoding="utf-8") for p in root.glob("**/*.py") if "tests" not in p.parts]
     sources.append((root / "requirements.txt").read_text())
-    for word in ("curl_cffi", "scraperapi", "zenrows", "BeautifulSoup", "httpx"):
+    for word in ("curl_cffi", "scraperapi", "zenrows"):  # sem proxy pago nem impersonação
         assert not any(word.lower() in s.lower() for s in sources), word
 
 
@@ -162,3 +162,46 @@ def test_idealista_keeps_unconfirmed_filters_manual():
 def test_idealista_unconfirmed_city_opens_home():
     link = build_link(_idealista(), VALENCIA)
     assert not link.prefilled and link.url == "https://www.idealista.com/" and link.note
+
+
+# --- Teste de coleta (Pisos.com) ------------------------------------------------------
+from core import extract, fetch  # noqa: E402
+
+
+def test_fetch_only_accepts_pisos_https():
+    assert fetch.check_url("https://www.pisos.com/qualquer/") == ""
+    assert fetch.check_url("http://www.pisos.com/") != ""
+    assert fetch.check_url("https://www.idealista.com/") != ""
+    assert fetch.check_url("https://pisos.com.evil.example/") != ""
+
+
+def test_block_detection():
+    assert fetch.looks_blocked(403, "x" * 5000)
+    assert fetch.looks_blocked(200, "<html>captcha-delivery" + "x" * 5000)
+    assert fetch.looks_blocked(200, "<html></html>")
+    assert fetch.looks_blocked(200, "<html>" + "anúncios " * 500) == ""
+
+
+GENERIC_HTML = """<html><body>
+<nav><a href="/">Início</a> <a href="/ayuda/">Ajuda</a></nav>
+<div><a href="/anuncio-b/">Piso luminoso centro</a><p>1.250 € · 85 m² · 3 habs. · 2 baños</p></div>
+<div><a href="/anuncio-a/">Estudio reformado</a><p>690 € · 35 m² · 1 baño</p></div>
+<div><a href="https://outro-site.example/x/">Externo</a><p>500 €</p></div>
+</body></html>"""
+
+
+def test_generic_extraction_sorted_by_price():
+    items, method = extract.extract(GENERIC_HTML, "https://www.pisos.com/busca/")
+    assert method == "leitura genérica dos links"
+    assert [x.price for x in items] == [690, 1250]
+    assert items[0].url == "https://www.pisos.com/anuncio-a/"
+    assert (items[1].size_m2, items[1].bedrooms, items[1].bathrooms) == (85, 3, 2)
+
+
+def test_json_ld_extraction_preferred():
+    html = """<script type="application/ld+json">{"@type":"ItemList","itemListElement":[
+      {"item":{"@type":"Apartment","name":"Piso A","url":"/a/","offers":{"price":980},"floorSize":{"value":70}}},
+      {"item":{"@type":"Apartment","name":"Piso B","url":"/b/","offers":{"price":750}}}]}</script>"""
+    items, method = extract.extract(html, "https://www.pisos.com/busca/")
+    assert method.startswith("dados estruturados")
+    assert [x.title for x in items] == ["Piso B", "Piso A"] and items[1].size_m2 == 70
