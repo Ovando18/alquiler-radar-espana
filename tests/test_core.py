@@ -18,11 +18,11 @@ ELCHE = SearchFilters(community="Comunitat Valenciana", province="Alicante", cit
 
 
 # --- Etapa 1: sem coleta -------------------------------------------------------------
-def test_no_paid_proxy_or_impersonation():
+def test_no_scraping_code_left():
     root = Path(__file__).resolve().parents[1]
     sources = [p.read_text(encoding="utf-8") for p in root.glob("**/*.py") if "tests" not in p.parts]
     sources.append((root / "requirements.txt").read_text())
-    for word in ("curl_cffi", "scraperapi", "zenrows"):  # sem proxy pago nem impersonação
+    for word in ("curl_cffi", "scraperapi", "zenrows", "httpx", "BeautifulSoup", "requests.get"):
         assert not any(word.lower() in s.lower() for s in sources), word
 
 
@@ -164,44 +164,48 @@ def test_idealista_unconfirmed_city_opens_home():
     assert not link.prefilled and link.url == "https://www.idealista.com/" and link.note
 
 
-# --- Teste de coleta (Pisos.com) ------------------------------------------------------
-from core import extract, fetch  # noqa: E402
+# --- Minha lista de imóveis -------------------------------------------------------------
+from core import shortlist  # noqa: E402
 
 
-def test_fetch_only_accepts_pisos_https():
-    assert fetch.check_url("https://www.pisos.com/qualquer/") == ""
-    assert fetch.check_url("http://www.pisos.com/") != ""
-    assert fetch.check_url("https://www.idealista.com/") != ""
-    assert fetch.check_url("https://pisos.com.evil.example/") != ""
+def test_detect_portal():
+    assert shortlist.detect_portal("https://www.idealista.com/pt/inmueble/123/") == "Idealista"
+    assert shortlist.detect_portal("https://www.fotocasa.es/es/alquiler/vivienda/x") == "Fotocasa"
+    assert shortlist.detect_portal("https://idealista.com.golpe.example/x") is None
 
 
-def test_block_detection():
-    assert fetch.looks_blocked(403, "x" * 5000)
-    assert fetch.looks_blocked(200, "<html>captcha-delivery" + "x" * 5000)
-    assert fetch.looks_blocked(200, "<html></html>")
-    assert fetch.looks_blocked(200, "<html>" + "anúncios " * 500) == ""
+def test_validate_item():
+    ok_url = "https://www.idealista.com/pt/inmueble/123/"
+    assert shortlist.validate(ok_url, 900, []) == ([], [])
+    assert shortlist.validate("idealista.com/x", 900, [])[0]
+    assert shortlist.validate("https://www.idealista.com/", 900, [])[0]  # página inicial
+    assert shortlist.validate(ok_url, 0, [])[0]
+    errors, warnings = shortlist.validate("https://site-desconhecido.example/anuncio", 900, [])
+    assert not errors and warnings
+    existing = [shortlist.Item(url=ok_url, price=900)]
+    assert "já está" in shortlist.validate(ok_url, 900, existing)[0][0]
 
 
-GENERIC_HTML = """<html><body>
-<nav><a href="/">Início</a> <a href="/ayuda/">Ajuda</a></nav>
-<div><a href="/anuncio-b/">Piso luminoso centro</a><p>1.250 € · 85 m² · 3 habs. · 2 baños</p></div>
-<div><a href="/anuncio-a/">Estudio reformado</a><p>690 € · 35 m² · 1 baño</p></div>
-<div><a href="https://outro-site.example/x/">Externo</a><p>500 €</p></div>
-</body></html>"""
+def test_item_metrics_and_order():
+    a = shortlist.Item(url="https://www.pisos.com/a", price=1200, size_m2=80)
+    b = shortlist.Item(url="https://www.pisos.com/b", price=800, contract=CONTRACT_TEMP)
+    assert [i.url for i in shortlist.sorted_by_price([a, b])] == [b.url, a.url]
+    assert a.price_m2 == 15.0
+    assert a.entry_cost() == (2400, 1200)   # 1 mês adiantado + fiança de 1 mês
+    assert b.entry_cost() == (2400, 1600)   # temporada: fiança de 2 meses
 
 
-def test_generic_extraction_sorted_by_price():
-    items, method = extract.extract(GENERIC_HTML, "https://www.pisos.com/busca/")
-    assert method == "leitura genérica dos links"
-    assert [x.price for x in items] == [690, 1250]
-    assert items[0].url == "https://www.pisos.com/anuncio-a/"
-    assert (items[1].size_m2, items[1].bedrooms, items[1].bathrooms) == (85, 3, 2)
+def test_csv_round_trip():
+    items = [shortlist.Item(url="https://www.pisos.com/a", price=1200, size_m2=80, bedrooms=2, area="Ruzafa",
+                            notes="mobiliado; 3º andar", checks=["visita", "contrato"]),
+             shortlist.Item(url="https://www.idealista.com/pt/inmueble/9/", price=950)]
+    back, skipped = shortlist.from_csv(shortlist.to_csv(items))
+    assert skipped == 0 and [i.url for i in back] == [items[1].url, items[0].url]
+    assert back[1].notes == "mobiliado; 3º andar" and back[1].checks == ["visita", "contrato"]
+    assert back[1].bedrooms == 2 and back[0].size_m2 is None
 
 
-def test_json_ld_extraction_preferred():
-    html = """<script type="application/ld+json">{"@type":"ItemList","itemListElement":[
-      {"item":{"@type":"Apartment","name":"Piso A","url":"/a/","offers":{"price":980},"floorSize":{"value":70}}},
-      {"item":{"@type":"Apartment","name":"Piso B","url":"/b/","offers":{"price":750}}}]}</script>"""
-    items, method = extract.extract(html, "https://www.pisos.com/busca/")
-    assert method.startswith("dados estruturados")
-    assert [x.title for x in items] == ["Piso B", "Piso A"] and items[1].size_m2 == 70
+def test_csv_ignores_bad_rows():
+    data = "url;price\nhttps://www.pisos.com/a;900\nsem-link;800\nhttps://www.pisos.com/b;abc\n".encode()
+    items, skipped = shortlist.from_csv(data)
+    assert len(items) == 1 and skipped == 2

@@ -15,7 +15,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from core import access, checklist, costs, extract, fetch, references
+from core import access, checklist, costs, references, shortlist
 from core.filters import (
     BATH_OPTIONS,
     BEDROOM_OPTIONS,
@@ -341,6 +341,138 @@ def portals_section(f: SearchFilters) -> None:
     if hidden:
         st.caption("Não aparecem aqui: " + ", ".join(p.name for p in hidden)
                    + " — atuam só em média temporada (contrato por meses) e em algumas cidades grandes.")
+    st.info("**Dica:** depois de abrir a busca, veja se o portal permite salvá-la e ativar alertas por e-mail. "
+            "Assim os anúncios novos chegam até você. Achou um que interessa? Cole o link na aba "
+            "**Minha lista de imóveis** para comparar.", icon=":material/notifications:")
+
+
+# --------------------------------------------------------------------------- #
+# Minha lista de imóveis
+# --------------------------------------------------------------------------- #
+def _items() -> list[shortlist.Item]:
+    return st.session_state.setdefault("shortlist", [])
+
+
+def _toggle_check(item_id: str, check: str) -> None:
+    for item in _items():
+        if item.id == item_id:
+            on = st.session_state[f"it_{item_id}_{check}"]
+            item.checks = [c for c in item.checks if c != check] + ([check] if on else [])
+
+
+def _remove_item(item_id: str) -> None:
+    st.session_state.shortlist = [i for i in _items() if i.id != item_id]
+
+
+def _add_form(f: SearchFilters) -> None:
+    default_contract = f.contract if f.contract in shortlist.CONTRACT_OPTIONS else shortlist.CONTRACT_OPTIONS[0]
+    with st.form("add_item", clear_on_submit=True):
+        st.markdown("**Adicionar um anúncio**")
+        url = st.text_input("Link do anúncio", placeholder="Cole aqui o link da página do anúncio no portal")
+        c1, c2, c3, c4 = st.columns(4)
+        price = c1.number_input("Preço (€/mês)", min_value=0.0, value=None, step=50.0, format="%.0f")
+        size = c2.number_input("Área (m²)", min_value=0.0, value=None, step=5.0, format="%.0f")
+        rooms = c3.number_input("Quartos", min_value=0, value=None, step=1, help="0 = estúdio")
+        baths = c4.number_input("Banheiros", min_value=0, value=None, step=1)
+        c5, c6 = st.columns(2)
+        area = c5.text_input("Bairro / zona", placeholder="ex.: Ruzafa")
+        contract = c6.selectbox("Modalidade", shortlist.CONTRACT_OPTIONS,
+                                index=shortlist.CONTRACT_OPTIONS.index(default_contract))
+        notes = st.text_input("Observações (opcional)", placeholder="ex.: mobiliado, 3º andar sem elevador")
+        submitted = st.form_submit_button("Adicionar à lista", type="primary", icon=":material/add:")
+    if not submitted:
+        return
+    errors, warnings = shortlist.validate(url, price or 0, _items())
+    for e in errors:
+        st.error(e)
+    if errors:
+        return
+    _items().append(shortlist.Item(url=url.strip(), price=float(price), size_m2=size, bedrooms=rooms,
+                                   bathrooms=baths, area=area.strip(), contract=contract, notes=notes.strip()))
+    st.success("Anúncio adicionado.")
+    for w in warnings:
+        st.warning(w, icon=":material/gpp_maybe:")
+
+
+def _item_card(rank: int, item: shortlist.Item) -> None:
+    total, refundable = item.entry_cost()
+    details = [
+        ("estúdio" if item.bedrooms == 0 else f"{item.bedrooms} quarto(s)") if item.bedrooms is not None else None,
+        f"{item.bathrooms} banheiro(s)" if item.bathrooms is not None else None,
+        f"{item.size_m2:.0f} m²" if item.size_m2 else None,
+        f"{money(item.price_m2, decimals=2)}/m²" if item.price_m2 else None,
+        item.area or None,
+    ]
+    with st.container(border=True):
+        left, right = st.columns([3, 2])
+        with left:
+            st.markdown(f"**{rank}º · {money(item.price)}/mês** · {html.escape(item.portal)}")
+            st.caption(" · ".join(d for d in details if d) or "Sem detalhes informados")
+            st.caption(f"{item.contract}" + (f" · {item.notes}" if item.notes else ""))
+        with right:
+            st.link_button(f"Abrir anúncio no {item.portal}", item.url, type="primary",
+                           use_container_width=True, icon=":material/open_in_new:")
+            st.caption(f"Entrada estimada: **{money(total)}** (devolvível: {money(refundable)})")
+        # Estado ligado ao id do anúncio (não à posição), para não "pular" de card quando a lista reordena
+        done = len(item.checks)
+        t1, t2 = st.columns([3, 1])
+        show = t1.toggle(f"Checklist deste anúncio ({done}/{len(shortlist.ITEM_CHECKS)})", key=f"show_{item.id}")
+        t2.button("Remover", key=f"rm_{item.id}", on_click=_remove_item, args=(item.id,),
+                  icon=":material/delete:", use_container_width=True)
+        if show:
+            for check, label in shortlist.ITEM_CHECKS:
+                key = f"it_{item.id}_{check}"
+                st.session_state.setdefault(key, check in item.checks)
+                st.checkbox(label, key=key, on_change=_toggle_check, args=(item.id, check))
+
+
+def _save_load() -> None:
+    with st.expander("Guardar ou recuperar a lista"):
+        st.caption("A lista fica só nesta sessão do navegador e some ao fechar a página. Baixe o arquivo "
+                   "para guardar e carregue-o depois para continuar.")
+        with st.form("import_list", border=False, clear_on_submit=True):
+            up = st.file_uploader("Carregar lista salva (CSV)", type=["csv"])
+            load = st.form_submit_button("Carregar", icon=":material/upload:")
+        if load and up is not None:
+            new, skipped = shortlist.from_csv(up.getvalue())
+            known = {i.url for i in _items()}
+            added = [i for i in new if i.url not in known]
+            _items().extend(added)
+            st.success(f"{len(added)} anúncio(s) carregado(s)"
+                       + (f"; {skipped} linha(s) ignorada(s)." if skipped else "."))
+        items = _items()
+        st.download_button("Baixar minha lista (CSV)", shortlist.to_csv(items), "minha_lista_imoveis.csv",
+                           "text/csv", disabled=not items, icon=":material/download:")
+
+
+def shortlist_section(f: SearchFilters, demo: bool) -> None:
+    st.markdown("#### Minha lista de imóveis")
+    st.caption("Cole aqui os anúncios que você encontrou nos portais. O painel ordena do menor para o maior "
+               "preço, calcula €/m² e o custo de entrada estimado e acompanha um checklist por anúncio. "
+               "O painel não busca nem confere anúncios: os dados são os que você informar.")
+    if demo:
+        st.info("Disponível com código de acesso.", icon=":material/lock:")
+        return
+    _add_form(f)
+    _save_load()
+
+    items = shortlist.sorted_by_price(_items())
+    if not items:
+        st.caption("Sua lista está vazia.")
+    else:
+        prices = [i.price for i in items]
+        html_block(f"""
+            <div class="ar-kpis">
+              <div class="ar-kpi"><div class="lbl">Imóveis na lista</div><div class="val">{len(items)}</div>
+                <div class="sub">ordenados do menor para o maior preço</div></div>
+              <div class="ar-kpi"><div class="lbl">Menor preço</div><div class="val">{money(min(prices))}</div>
+                <div class="sub">por mês</div></div>
+              <div class="ar-kpi"><div class="lbl">Maior preço</div><div class="val">{money(max(prices))}</div>
+                <div class="sub">por mês</div></div>
+            </div>""")
+        for rank, item in enumerate(items, start=1):
+            _item_card(rank, item)
+
 
 
 def _calc_defaults(f: SearchFilters, rent: float) -> None:
@@ -424,46 +556,6 @@ def checklist_section(demo: bool) -> None:
                 f"{len(checklist.all_ids())} itens completos.", icon=":material/lock:")
 
 
-def scrape_test_section() -> None:
-    st.markdown("#### Teste: anúncios do Pisos.com")
-    st.caption("Experimental. Cole o link de uma busca feita no Pisos.com (copiado da barra do navegador, "
-               "já com seus filtros). O painel baixa essa página a partir do servidor e lista os anúncios "
-               "encontrados, do menor para o maior preço, com o link direto para cada um.")
-    with st.form("scrape_test", border=False):
-        url = st.text_input("Link da busca no Pisos.com", placeholder="https://www.pisos.com/...")
-        go = st.form_submit_button("Buscar anúncios", type="primary", icon=":material/search:")
-    if not go:
-        return
-    with st.spinner("Baixando a página do portal…"):
-        res = fetch.fetch(url.strip())
-    if not res.ok:
-        st.error(f"**Não deu certo.** {res.problem}", icon=":material/block:")
-        if res.html:
-            st.download_button("Baixar a página recebida", res.html.encode("utf-8"), "pisos_recebido.html",
-                               "text/html", help="Envie este arquivo para ajustarmos o leitor.")
-        return
-    items, method = extract.extract(res.html, res.url)
-    st.success(f"Página recebida (HTTP {res.status}, {res.seconds:.1f}s).", icon=":material/check_circle:")
-    st.download_button("Baixar a página recebida", res.html.encode("utf-8"), "pisos_recebido.html", "text/html",
-                       help="Envie este arquivo para ajustarmos o leitor ao formato real do portal.")
-    if not items:
-        st.warning("A página chegou, mas o leitor genérico não reconheceu anúncios nela. "
-                   "Baixe a página acima e me envie para eu ajustar o leitor.", icon=":material/help:")
-        return
-    st.caption(f"{len(items)} anúncio(s) lidos por {method}, ordenados do menor para o maior preço. "
-               "Confira sempre os dados no anúncio original.")
-    st.dataframe(
-        pd.DataFrame([{"Preço (€/mês)": x.price, "Anúncio": x.title, "m²": x.size_m2, "Quartos": x.bedrooms,
-                       "Banheiros": x.bathrooms, "Link": x.url} for x in items]),
-        hide_index=True, use_container_width=True,
-        column_config={
-            "Preço (€/mês)": st.column_config.NumberColumn(format="%.0f €"),
-            "m²": st.column_config.NumberColumn(format="%.0f"),
-            "Link": st.column_config.LinkColumn("Abrir anúncio", display_text="Abrir no Pisos.com ↗"),
-        },
-    )
-
-
 def footer() -> None:
     html_block(
         '<div class="ar-foot">O AlquilerRadar España não coleta, armazena nem verifica anúncios: os botões abrem '
@@ -497,19 +589,17 @@ def main() -> None:
                 "editar a calculadora e ver o checklist completo, entre com seu código de acesso na barra lateral.",
                 icon=":material/visibility:")
 
-    names = ["Buscar nos portais", "Custo de entrada", "Checklist antigolpe"]
-    tabs = st.tabs(names if demo else names + ["Teste: anúncios"])
-    tab_portals, tab_costs, tab_check = tabs[:3]
+    tab_portals, tab_list, tab_costs, tab_check = st.tabs(
+        ["Buscar nos portais", "Minha lista de imóveis", "Custo de entrada", "Checklist antigolpe"])
     with tab_portals:
         reference_box(f)
         portals_section(f)
+    with tab_list:
+        shortlist_section(f, demo)
     with tab_costs:
         cost_section(f, demo)
     with tab_check:
         checklist_section(demo)
-    if not demo:
-        with tabs[3]:
-            scrape_test_section()
     footer()
 
 

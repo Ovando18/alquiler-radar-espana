@@ -14,6 +14,11 @@ O painel **não coleta anúncios**: ele ajuda a montar a busca e a se preparar p
   Yaencontre e Milanuncios aparecem para toda a Espanha. Spotahome e HousingAnywhere (média
   temporada) só aparecem nas cidades listadas em `MID_TERM_CITIES` (`core/portals.py`) e quando
   o contrato é "Todos" ou "Alquiler temporal".
+- **Minha lista de imóveis**: a pessoa cola o link de cada anúncio que encontrou nos portais e
+  informa preço, área e quartos. O painel ordena do menor para o maior preço, calcula €/m² e o
+  custo de entrada estimado, mostra o botão para o anúncio oficial e um checklist curto por anúncio.
+  Links de sites fora dos portais conhecidos recebem um alerta. A lista fica na sessão do
+  navegador; para guardar, baixe o CSV e carregue-o depois. O painel não busca nem confere anúncios.
 - **Preço de referência por m²**: aparece somente quando há fonte, link e data em
   `data/precos_referencia.json`. Sem isso, não aparece nada.
 - **Calculadora do custo de entrada**: aluguel adiantado, fiança, garantia adicional, honorários,
@@ -34,14 +39,6 @@ montador (`build`) em `core/portals.py` e só os filtros que não cabem na URL c
 |---|---|---|---|
 | Idealista | Confirmado (versão `/pt/`, ordenado por menor preço) | Elche / Elx, Madrid | preço mínimo e máximo; quartos 2, 3 e 4+ |
 | Demais portais | Aguardando link de exemplo | — | — |
-
-## Teste de coleta (experimental)
-
-Com código de acesso, a aba **Teste: anúncios** recebe um link de busca do Pisos.com copiado do
-navegador, baixa a página a partir do servidor (conexão direta, sem proxy pago) e lista os
-anúncios encontrados do menor para o maior preço, com o link para o anúncio original. Se o portal
-bloquear, o painel diz isso e não mostra dados inventados. O botão "Baixar a página recebida"
-salva o HTML para ajustarmos o leitor ao formato real do portal.
 
 ## Estrutura
 
