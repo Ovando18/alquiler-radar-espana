@@ -52,7 +52,8 @@ alquiler-radar-espana/
 │   ├── filters.py             # Filtros e sua descrição em português
 │   ├── locations.py           # Comunidades → províncias → municípios (sem preços)
 │   ├── portals.py             # Portais, cobertura e montagem dos links
-│   └── references.py          # Preço de referência com fonte, link e data
+│   ├── references.py          # Preço de referência com fonte, link e data
+│   └── shortlist.py           # Minha lista de imóveis (validação, ordem, custo, CSV)
 ├── data/precos_referencia.json
 ├── tools/gerar_codigo.py      # Gera um código de acesso para colar nos secrets
 ├── tests/test_core.py
