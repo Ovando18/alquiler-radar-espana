@@ -1,84 +1,128 @@
-"""Testes rápidos do núcleo (sem rede). Execute: python -m pytest -q"""
+"""Testes da lógica do assistente (sem rede, sem Streamlit). Execute: python -m pytest -q"""
 
+import json
 import sys
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bs4 import BeautifulSoup  # noqa: E402
+from core import access, checklist, costs, references  # noqa: E402
+from core.filters import CONTRACT_LONG, CONTRACT_TEMP, SearchFilters, describe  # noqa: E402
+from core.locations import LOCATIONS, cities, provinces  # noqa: E402
+from core.portals import PORTALS, available_portals, build_link  # noqa: E402
 
-from scrapers import SCRAPERS, SearchParams  # noqa: E402
-from scrapers.base import parse_baths, parse_m2, parse_number, parse_price, parse_rooms, slugify  # noqa: E402
-from utils import demo, exporter  # noqa: E402
-from utils.locations import LOCATIONS, cities, find_city, provinces  # noqa: E402
-
-PARAMS = SearchParams(community="Comunitat Valenciana", province="Alicante", city="Elche / Elx",
-                      bedrooms=(2, 3), min_bathrooms=1, price_min=500, price_max=1500)
-
-
-def test_number_parsing():
-    assert parse_number("1.250 €") == 1250
-    assert parse_number("1.250,50") == 1250.5
-    assert parse_number("950,00") == 950
-    assert parse_price("Precio: 1.100 €/mes") == 1100
-    assert parse_price("3 €") is None  # ruído
-    assert parse_m2("85 m² · 3 hab.") == 85
-    assert parse_rooms("Piso de 3 habitaciones") == 3
-    assert parse_rooms("Estudio luminoso") == 0
-    assert parse_baths("2 baños") == 2
+VALENCIA = SearchFilters(community="Comunitat Valenciana", province="Valencia", city="Valencia",
+                         bedrooms=(2,), price_min=800, price_max=1200, extras=("Amueblado",))
+ELCHE = SearchFilters(community="Comunitat Valenciana", province="Alicante", city="Elche / Elx")
 
 
-def test_slugify():
-    assert slugify("Elche / Elx") == "elche-elx"
-    assert slugify("L'Hospitalet de Llobregat") == "l-hospitalet-de-llobregat"
-    assert PARAMS.city_short_slug == "elche"
+# --- Etapa 1: sem coleta -------------------------------------------------------------
+def test_no_scraping_code_left():
+    root = Path(__file__).resolve().parents[1]
+    sources = [p.read_text(encoding="utf-8") for p in root.glob("**/*.py") if "tests" not in p.parts]
+    sources.append((root / "requirements.txt").read_text())
+    for word in ("curl_cffi", "scraperapi", "zenrows", "BeautifulSoup", "httpx"):
+        assert not any(word.lower() in s.lower() for s in sources), word
 
 
-def test_locations():
-    assert "Alicante" in provinces("Comunitat Valenciana")
-    assert "Elche / Elx" in cities("Comunitat Valenciana", "Alicante")
+# --- Etapas 2 e 3: links e cobertura ---------------------------------------------------
+def test_unconfirmed_portals_open_home_and_list_every_filter():
+    for portal in available_portals(VALENCIA):
+        link = build_link(portal, VALENCIA)
+        if portal.build is None:
+            assert link.url == portal.home_url and not link.prefilled
+            assert link.manual == list(describe(VALENCIA).values())
+
+
+def test_describe_lists_only_active_filters():
+    d = describe(VALENCIA)
+    assert set(d) == {"cidade", "quartos", "preco_min", "preco_max", "extra:Amueblado"}
+    assert "Valencia" in d["cidade"]
+
+
+def test_coverage_hides_mid_term_portals_where_they_do_not_work():
+    names = lambda f: {p.name for p in available_portals(f)}  # noqa: E731
+    assert "Spotahome" in names(VALENCIA)
+    assert "Spotahome" not in names(ELCHE)
+    long_valencia = SearchFilters(**{**VALENCIA.__dict__, "contract": CONTRACT_LONG})
+    assert "HousingAnywhere" not in names(long_valencia)
+    assert len(available_portals(ELCHE)) == len(PORTALS) - 2
+
+
+# --- Etapa 4: referência só com fonte -------------------------------------------------
+def test_reference_requires_source_url_and_date(tmp_path):
+    f = tmp_path / "ref.json"
+    f.write_text(json.dumps({"cidades": {
+        "Valencia": {"valor_m2": 14.1, "fonte": "Fonte X", "url": "https://exemplo.org", "data": "2026-11"},
+        "Madrid": {"valor_m2": 20.0, "fonte": "Fonte Y", "url": "https://exemplo.org"},  # sem data
+        "Sevilla": {"valor_m2": 12.0, "fonte": "", "url": "https://exemplo.org", "data": "2026-11"},
+        "Bilbao": {"valor_m2": 15.0, "fonte": "Z", "url": "http://inseguro.org", "data": "2026-11"},
+    }}), encoding="utf-8")
+    refs = references.load(f)
+    assert set(refs) == {"Valencia"}
+
+
+def test_shipped_reference_file_shows_nothing_yet():
+    assert references.load() == {}
+
+
+def test_locations_have_no_prices():
     assert len(LOCATIONS) == 19
-    assert find_city("Elx") == ("Comunitat Valenciana", "Alicante", "Elche / Elx")
+    assert "Elche / Elx" in cities("Comunitat Valenciana", "Alicante")
+    assert "Valencia" in provinces("Comunitat Valenciana")
+    assert all(isinstance(c, list) for p in LOCATIONS.values() for c in p.values())
 
 
-def test_all_portals_build_urls():
-    for key, cls in SCRAPERS.items():
-        scraper = cls()
-        if scraper.supports(PARAMS):
-            urls = scraper.build_urls(PARAMS)
-            assert urls and urls[0].startswith("https://"), key
+# --- Etapa 5: calculadora -------------------------------------------------------------
+def test_cost_defaults_follow_contract():
+    assert costs.default_inputs(CONTRACT_LONG, 1000).deposit_months == 1
+    assert costs.default_inputs(CONTRACT_TEMP, 1000).deposit_months == 2
 
 
-def test_selector_and_generic_parsing():
-    html = """<html><body>
-      <article class="item"><a class="item-link" href="/inmueble/123/">Piso en Altabix</a>
-        <span class="item-price">950 €/mes</span><span class="item-detail">3 hab.</span>
-        <span class="item-detail">90 m²</span></article>
-    </body></html>"""
-    scraper = SCRAPERS["idealista"]()
-    items = scraper.parse(html, PARAMS)
-    assert len(items) == 1
-    li = items[0]
-    assert (li.price, li.size_m2, li.bedrooms) == (950, 90, 3)
-    assert li.url == "https://www.idealista.com/inmueble/123/"
-
-    generic = scraper.parse_generic(BeautifulSoup(html.replace('class="item"', ""), "lxml"), PARAMS)
-    assert generic and generic[0].price == 950
+def test_cost_totals():
+    inp = costs.CostInputs(rent=1000, months_upfront=1, deposit_months=1, extra_guarantee_months=2,
+                           agency_fee=0, utilities_setup=150)
+    total, refundable, sunk = costs.totals(costs.compute(inp))
+    assert (total, refundable, sunk) == (4150, 3000, 1150)
 
 
-def test_demo_respects_filters_and_exports():
-    items = []
-    for key, cls in SCRAPERS.items():
-        s = cls()
-        if s.supports(PARAMS):
-            items += demo.generate(PARAMS, s)
-    assert items
-    assert all(500 <= i.price <= 1500 for i in items)
-    assert all(i.bedrooms in (2, 3) for i in items)
-    assert all(i.source == "demo" for i in items)
+def test_cost_warnings():
+    inp = costs.CostInputs(rent=1000, extra_guarantee_months=3, agency_fee=500)
+    assert len(costs.warnings(inp, CONTRACT_LONG)) == 2
+    assert costs.warnings(inp, CONTRACT_TEMP) == []
 
-    import pandas as pd
 
-    df = pd.DataFrame([i.to_dict() for i in items])
-    assert exporter.to_csv(df)[:3] == b"\xef\xbb\xbf"
-    assert exporter.to_xlsx(df, {"Municipio": "Elche"})[:2] == b"PK"
+# --- Etapa 6: checklist ---------------------------------------------------------------
+def test_checklist_ids_unique():
+    ids = checklist.all_ids()
+    assert len(ids) == len(set(ids)) and len(ids) >= 10
+
+
+# --- Etapa 7: acesso ------------------------------------------------------------------
+CODES = access.parse_codes({
+    "ABCD-1234": {"validade": "2027-01-31", "nome": "Maria"},
+    "efgh-5678": date(2026, 12, 1),                # data nativa do TOML, minúsculas
+    "SEM-DATA": {"nome": "Inválido"},              # ignorado
+    "DATA-RUIM": {"validade": "31/01/2027"},       # ignorado
+})
+
+
+def test_access_valid_until_end_of_day():
+    r = access.check_code(" abcd-1234 ", CODES, today=date(2027, 1, 31))
+    assert r.ok and r.label == "Maria"
+    assert not access.check_code("ABCD-1234", CODES, today=date(2027, 2, 1)).ok
+
+
+def test_access_rejections():
+    assert access.check_code("EFGH-5678", CODES, today=date(2026, 12, 22)).reason == "expirado"
+    assert access.check_code("NAO-EXISTE", CODES, today=date(2026, 12, 22)).reason == "invalido"
+    assert access.check_code("", CODES).reason == "vazio"
+    assert access.check_code("SEM-DATA", CODES).reason == "invalido"
+    assert access.check_code("ABCD-1234", []).reason == "sem-config"
+
+
+def test_no_real_codes_in_repository():
+    root = Path(__file__).resolve().parents[1]
+    assert not (root / ".streamlit" / "secrets.toml").exists() or ".streamlit/secrets.toml" in (
+        root / ".gitignore").read_text()

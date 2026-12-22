@@ -1,0 +1,12 @@
+{
+  "_como_preencher": "Adicione uma cidade em 'cidades' somente com fonte confiável. Campos obrigatórios: valor_m2 (número, €/m²/mês), fonte (nome), url (https://...), data (AAAA-MM ou AAAA-MM-DD do dado). Entrada incompleta é ignorada e nada aparece no painel. O nome da cidade deve ser igual ao da lista de municípios do painel.",
+  "_exemplo_formato": {
+    "Valencia": {
+      "valor_m2": 0,
+      "fonte": "Nome da fonte",
+      "url": "https://endereco-da-fonte",
+      "data": "2026-11"
+    }
+  },
+  "cidades": {}
+}
