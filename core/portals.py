@@ -14,8 +14,9 @@ from typing import Callable, Optional
 
 from .filters import CONTRACT_ANY, CONTRACT_TEMP, SearchFilters, describe
 
-# Montador: recebe os filtros e devolve (url, chaves de describe() que a URL já aplica)
-Builder = Callable[[SearchFilters], tuple[str, set[str]]]
+# Montador: recebe os filtros e devolve (url, chaves de describe() que a URL já aplica),
+# ou None quando não sabe montar para aqueles filtros (ex.: cidade não confirmada).
+Builder = Callable[[SearchFilters], Optional[tuple[str, set[str]]]]
 
 # Cidades em que os portais de média temporada atuam. Lista conservadora, a confirmar
 # no site de cada portal; cidade fora da lista = portal escondido.
@@ -46,12 +47,56 @@ class PortalLink:
     url: str
     prefilled: bool
     manual: list[str] = field(default_factory=list)  # filtros para aplicar à mão
+    note: str = ""  # por que o link não veio pré-preenchido
 
 
 MID_TERM = (CONTRACT_ANY, CONTRACT_TEMP)
 
+
+# --------------------------------------------------------------------------- #
+# Idealista — formato confirmado com links reais do usuário (22/12/2026):
+#   /pt/alquiler-viviendas/elche-elx-alicante/con-precio-hasta_1500,precio-desde_500,
+#   de-dos-dormitorios,de-tres-dormitorios,de-cuatro-cinco-habitaciones-o-mas/?ordenado-por=precios-asc
+#   /pt/alquiler-viviendas/madrid-madrid/con-...(mesmos filtros)
+# Só entram na URL os pedaços vistos nesses links. Cidade ou filtro não confirmado
+# continua na lista "aplique à mão".
+# --------------------------------------------------------------------------- #
+IDEALISTA_LOCATIONS = {  # município do painel -> trecho de localização confirmado
+    "Elche / Elx": "elche-elx-alicante",
+    "Madrid": "madrid-madrid",
+}
+IDEALISTA_ROOMS = {  # quartos confirmados; 0 (estúdio) e 1 ainda não
+    2: "de-dos-dormitorios",
+    3: "de-tres-dormitorios",
+    4: "de-cuatro-cinco-habitaciones-o-mas",
+}
+
+
+def build_idealista(f: SearchFilters) -> Optional[tuple[str, set[str]]]:
+    location = IDEALISTA_LOCATIONS.get(f.city)
+    if location is None:
+        return None
+    parts: list[str] = []
+    applied = {"cidade"}
+    if f.price_max:
+        parts.append(f"precio-hasta_{f.price_max}")
+        applied.add("preco_max")
+    if f.price_min:
+        parts.append(f"precio-desde_{f.price_min}")
+        applied.add("preco_min")
+    # Quartos só vão na URL se TODOS os escolhidos forem confirmados; aplicar só parte
+    # deles esconderia anúncios que você pediu para ver.
+    if f.bedrooms and all(b in IDEALISTA_ROOMS for b in f.bedrooms):
+        parts += [IDEALISTA_ROOMS[b] for b in sorted(f.bedrooms)]
+        applied.add("quartos")
+    if not parts:
+        return None  # URL sem filtros não foi vista nos exemplos
+    url = (f"https://www.idealista.com/pt/alquiler-viviendas/{location}/con-{','.join(parts)}/"
+           "?ordenado-por=precios-asc")
+    return url, applied
+
 PORTALS: list[Portal] = [
-    Portal("idealista", "Idealista", "https://www.idealista.com/", "Toda a Espanha"),
+    Portal("idealista", "Idealista", "https://www.idealista.com/", "Toda a Espanha", build=build_idealista),
     Portal("fotocasa", "Fotocasa", "https://www.fotocasa.es/", "Toda a Espanha"),
     Portal("habitaclia", "Habitaclia", "https://www.habitaclia.com/", "Toda a Espanha (mais forte na Catalunha)"),
     Portal("pisos", "Pisos.com", "https://www.pisos.com/", "Toda a Espanha"),
@@ -70,8 +115,11 @@ def available_portals(f: SearchFilters) -> list[Portal]:
 
 def build_link(portal: Portal, f: SearchFilters) -> PortalLink:
     wanted = describe(f)
-    if portal.build is None:
-        return PortalLink(portal, portal.home_url, prefilled=False, manual=list(wanted.values()))
-    url, applied = portal.build(f)
+    built = portal.build(f) if portal.build else None
+    if built is None:
+        note = ("Link com filtros ainda não confirmado para esta cidade ou combinação de filtros."
+                if portal.build else "")
+        return PortalLink(portal, portal.home_url, prefilled=False, manual=list(wanted.values()), note=note)
+    url, applied = built
     manual = [text for key, text in wanted.items() if key not in applied]
     return PortalLink(portal, url, prefilled=True, manual=manual)

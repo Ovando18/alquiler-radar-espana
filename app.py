@@ -215,7 +215,9 @@ def _on_community() -> None:
 
 def _on_province() -> None:
     cits = cities(st.session_state.community, st.session_state.province)
-    st.session_state.city = cits[0] if cits else ""
+    # Preferir a capital (município com o mesmo nome da província), ex.: Madrid, Valencia, Alicante
+    capital = next((c for c in cits if c.split(" /")[0] == st.session_state.province), None)
+    st.session_state.city = capital or (cits[0] if cits else "")
 
 
 def _on_slider() -> None:
@@ -316,9 +318,10 @@ def portals_section(f: SearchFilters) -> None:
     st.markdown(f"#### Portais para {html.escape(f.city)}")
     st.caption(f"{len(portals)} portal(is) atendem esta cidade e modalidade. Cada botão abre o site oficial "
                "em uma nova aba.")
-    if not any(link.prefilled for link in links):
-        st.info("Os botões abrem a página inicial de cada portal: os formatos de busca com filtros ainda "
-                "estão sendo confirmados. Aplique os filtros listados em cada portal.", icon=":material/info:")
+    if not all(link.prefilled for link in links):
+        st.info("Botão **Abrir busca filtrada**: o link já leva parte dos filtros. **Abrir página inicial**: o formato "
+                "de busca desse portal ainda está sendo confirmado. Em ambos, aplique à mão os filtros da lista.",
+                icon=":material/info:")
 
     cols = st.columns(2)
     for i, link in enumerate(links):
@@ -328,6 +331,8 @@ def portals_section(f: SearchFilters) -> None:
             label = "Abrir busca filtrada" if link.prefilled else "Abrir página inicial"
             st.link_button(f"{label} — {link.portal.name}", link.url, type="primary" if link.prefilled else "secondary",
                            use_container_width=True, icon=":material/open_in_new:")
+            if link.note:
+                st.caption(link.note)
             if link.manual:
                 st.warning("**Aplique à mão neste portal:**\n" + "\n".join(f"- {m}" for m in link.manual),
                            icon=":material/tune:")

@@ -30,6 +30,11 @@ com um link real copiado do navegador, o botão abre a **página inicial** do po
 filtros aparecem como "aplique à mão". Quando um formato for confirmado, o portal ganha um
 montador (`build`) em `core/portals.py` e só os filtros que não cabem na URL continuam na lista.
 
+| Portal | Situação | Cidades confirmadas | Filtros que vão no link |
+|---|---|---|---|
+| Idealista | Confirmado (versão `/pt/`, ordenado por menor preço) | Elche / Elx, Madrid | preço mínimo e máximo; quartos 2, 3 e 4+ |
+| Demais portais | Aguardando link de exemplo | — | — |
+
 ## Estrutura
 
 ```

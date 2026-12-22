@@ -126,3 +126,39 @@ def test_no_real_codes_in_repository():
     root = Path(__file__).resolve().parents[1]
     assert not (root / ".streamlit" / "secrets.toml").exists() or ".streamlit/secrets.toml" in (
         root / ".gitignore").read_text()
+
+
+# --- Idealista: formato confirmado com os links do usuário ----------------------------
+IDEALISTA_ELCHE = ("https://www.idealista.com/pt/alquiler-viviendas/elche-elx-alicante/con-precio-hasta_1500,"
+                   "precio-desde_500,de-dos-dormitorios,de-tres-dormitorios,de-cuatro-cinco-habitaciones-o-mas/"
+                   "?ordenado-por=precios-asc")
+IDEALISTA_MADRID = IDEALISTA_ELCHE.replace("elche-elx-alicante", "madrid-madrid")
+
+
+def _idealista():
+    return next(p for p in PORTALS if p.key == "idealista")
+
+
+def test_idealista_reproduces_user_links_exactly():
+    elche = SearchFilters(community="Comunitat Valenciana", province="Alicante", city="Elche / Elx",
+                          bedrooms=(2, 3, 4), price_min=500, price_max=1500)
+    madrid = SearchFilters(**{**elche.__dict__, "community": "Comunidad de Madrid", "province": "Madrid",
+                              "city": "Madrid"})
+    link = build_link(_idealista(), elche)
+    assert link.prefilled and link.url == IDEALISTA_ELCHE and link.manual == []
+    assert build_link(_idealista(), madrid).url == IDEALISTA_MADRID
+
+
+def test_idealista_keeps_unconfirmed_filters_manual():
+    f = SearchFilters(community="Comunidad de Madrid", province="Madrid", city="Madrid",
+                      bedrooms=(1, 2), price_min=500, price_max=1500, extras=("Amueblado",), min_bathrooms=1)
+    link = build_link(_idealista(), f)
+    assert link.prefilled
+    assert "dormitorio" not in link.url  # 1 quarto não confirmado: nenhum quarto vai na URL
+    assert any("Quartos" in m for m in link.manual)
+    assert any("Amueblado" in m for m in link.manual) and any("Banheiros" in m for m in link.manual)
+
+
+def test_idealista_unconfirmed_city_opens_home():
+    link = build_link(_idealista(), VALENCIA)
+    assert not link.prefilled and link.url == "https://www.idealista.com/" and link.note
