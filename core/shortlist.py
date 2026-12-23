@@ -47,6 +47,7 @@ class Item:
     bedrooms: Optional[int] = None
     bathrooms: Optional[int] = None
     area: str = ""
+    title: str = ""
     contract: str = CONTRACT_LONG
     notes: str = ""
     checks: list[str] = field(default_factory=list)
@@ -98,7 +99,7 @@ def sorted_by_price(items: list[Item]) -> list[Item]:
 
 
 # --- CSV ------------------------------------------------------------------------------
-CSV_FIELDS = ["url", "price", "size_m2", "bedrooms", "bathrooms", "area", "contract", "notes", "checks"]
+CSV_FIELDS = ["url", "title", "price", "size_m2", "bedrooms", "bathrooms", "area", "contract", "notes", "checks"]
 
 
 def to_csv(items: list[Item]) -> bytes:
@@ -137,7 +138,7 @@ def from_csv(data: bytes) -> tuple[list[Item], int]:
         items.append(Item(
             url=url, price=price, size_m2=_num(row.get("size_m2", ""), float),
             bedrooms=_num(row.get("bedrooms", ""), int), bathrooms=_num(row.get("bathrooms", ""), int),
-            area=(row.get("area") or "").strip(),
+            area=(row.get("area") or "").strip(), title=(row.get("title") or "").strip()[:140],
             contract=contract if contract in CONTRACT_OPTIONS else CONTRACT_LONG,
             notes=(row.get("notes") or "").strip(),
             checks=[c for c in (row.get("checks") or "").split(",") if c in valid_checks],

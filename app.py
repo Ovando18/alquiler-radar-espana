@@ -1,8 +1,9 @@
 """
 AlquilerRadar España — assistente de busca de aluguel na Espanha para brasileiros.
 
-O painel não coleta anúncios: monta a busca, abre os portais oficiais, estima o custo
-de entrada e traz um checklist contra golpes.
+O servidor do painel não acessa os portais: ele monta a busca e abre os portais oficiais; os
+anúncios chegam pelo botão de captura, que roda no navegador da própria pessoa. Estima o custo de
+entrada e traz um checklist contra golpes.
 
 Execução local:  streamlit run app.py
 """
@@ -10,12 +11,14 @@ Execução local:  streamlit run app.py
 from __future__ import annotations
 
 import html
+import re
 import time
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
-from core import access, checklist, costs, references, shortlist
+from core import access, capture, checklist, costs, references, shortlist
 from core.filters import (
     BATH_OPTIONS,
     BEDROOM_OPTIONS,
@@ -290,8 +293,9 @@ def header(acc: access.AccessResult) -> None:
         <div class="ar-header">
           <div>
             <h1>AlquilerRadar <span class="ar-accent">España</span></h1>
-            <p>Assistente de busca de aluguel na Espanha para brasileiros: monte a busca uma vez, abra cada
-            portal oficial com os filtros, estime quanto vai pagar na entrada e confira o checklist contra golpes.</p>
+            <p>Assistente de busca de aluguel na Espanha para brasileiros: abra os portais oficiais a partir dos
+            seus filtros, capture os anúncios numa lista única do menor para o maior preço, estime quanto vai pagar
+            na entrada e confira o checklist contra golpes.</p>
           </div>
           <div>{chip}</div>
         </div>""")
@@ -364,10 +368,76 @@ def _remove_item(item_id: str) -> None:
     st.session_state.shortlist = [i for i in _items() if i.id != item_id]
 
 
+def _md_escape(text: str) -> str:
+    """Texto vindo de páginas de terceiros: exibido literalmente, sem interpretar markdown/HTML."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~$])", r"\\\1", text)
+
+
+BOOKMARKLET_HTML = """
+<div style="font-family:'Source Sans Pro',sans-serif;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+  <a href="{href}" onclick="alert('Não clique aqui: arraste este botão até a barra de favoritos do navegador.');return false;"
+     style="background:#AA151B;color:#fff;padding:9px 16px;border-radius:8px;text-decoration:none;
+            font-weight:600;cursor:grab;border:2px dashed #D4AF37">Capturar anúncios</a>
+  <span style="color:#475569;font-size:14px">&larr; arraste este botão para a barra de favoritos</span>
+</div>"""
+
+
+def _capture_section(f: SearchFilters) -> None:
+    st.markdown("**Captura automática dos anúncios**")
+    with st.expander("Como funciona e como instalar o botão (uma vez só)", expanded=not _items()):
+        st.markdown(
+            "1. Mostre a barra de favoritos do navegador (**Ctrl+Shift+B** no Chrome/Edge, "
+            "**Cmd+Shift+B** no Mac).\n"
+            "2. Arraste o botão vermelho abaixo até essa barra.\n"
+            "3. Na aba **Buscar nos portais**, abra um portal, faça a busca e espere a lista de resultados.\n"
+            "4. Clique no favorito **Capturar anúncios**. Os anúncios da página são copiados.\n"
+            "5. Volte aqui e cole no campo **Colar captura**.")
+        components.html(BOOKMARKLET_HTML.format(href=html.escape(capture.bookmarklet_url(), quote=True)),
+                        height=56)
+        st.caption("O botão lê só a página que você está vendo no seu navegador e copia os anúncios para "
+                   "a área de transferência. Ele não envia nada a nenhum servidor, e o painel não acessa os "
+                   "portais. Captura a página atual: para mais anúncios, vá para a página 2 do portal e "
+                   "capture de novo. Funciona no computador; no celular, favoritos assim são pouco práticos.")
+        with st.popover("Não consegue arrastar?"):
+            st.markdown("Crie um favorito qualquer, edite-o e cole este código no campo **URL/endereço**:")
+            st.code(capture.bookmarklet_url(), language=None, wrap_lines=True)
+
+    with st.form("paste_capture", clear_on_submit=True):
+        text = st.text_area("Colar captura", height=80,
+                            placeholder="Depois de clicar em \"Capturar anúncios\" no portal, cole aqui (Ctrl+V)")
+        only_match = st.checkbox("Ignorar anúncios fora da minha faixa de preço e quartos", value=True,
+                                 help="Usa a faixa de preço e os quartos escolhidos na barra lateral.")
+        go = st.form_submit_button("Importar anúncios", type="primary", icon=":material/download_done:")
+    if not go:
+        return
+    contract = f.contract if f.contract in shortlist.CONTRACT_OPTIONS else shortlist.CONTRACT_OPTIONS[0]
+    res = capture.parse(text, contract)
+    for e in res.errors:
+        st.error(e)
+    if not res.items:
+        return
+    known = {i.url for i in _items()}
+    outside = [i for i in res.items if only_match and capture.outside_filters(i, f.price_min, f.price_max, f.bedrooms)]
+    fresh = [i for i in res.items if i not in outside and i.url not in known]
+    _items().extend(fresh)
+    notes = []
+    if outside:
+        notes.append(f"{len(outside)} fora da sua faixa de preço ou quartos")
+    if len(res.items) - len(outside) - len(fresh):
+        notes.append(f"{len(res.items) - len(outside) - len(fresh)} já estavam na lista")
+    if res.skipped_foreign or res.skipped_invalid:
+        notes.append(f"{res.skipped_foreign + res.skipped_invalid} link(s) sem preço ou de outro site")
+    st.success(f"{len(fresh)} anúncio(s) do {res.portal} adicionado(s) à lista."
+               + (" Ignorados: " + "; ".join(notes) + "." if notes else ""))
+    missing = sum(1 for i in fresh if i.size_m2 is None or i.bedrooms is None)
+    if missing:
+        st.caption(f"Em {missing} anúncio(s) não deu para ler a área ou os quartos na página. "
+                   "Confira no anúncio antes de decidir.")
+
+
 def _add_form(f: SearchFilters) -> None:
     default_contract = f.contract if f.contract in shortlist.CONTRACT_OPTIONS else shortlist.CONTRACT_OPTIONS[0]
-    with st.form("add_item", clear_on_submit=True):
-        st.markdown("**Adicionar um anúncio**")
+    with st.expander("Adicionar um anúncio à mão"), st.form("add_item", clear_on_submit=True):
         url = st.text_input("Link do anúncio", placeholder="Cole aqui o link da página do anúncio no portal")
         c1, c2, c3, c4 = st.columns(4)
         price = c1.number_input("Preço (€/mês)", min_value=0.0, value=None, step=50.0, format="%.0f")
@@ -407,6 +477,8 @@ def _item_card(rank: int, item: shortlist.Item) -> None:
         left, right = st.columns([3, 2])
         with left:
             st.markdown(f"**{rank}º · {money(item.price)}/mês** · {html.escape(item.portal)}")
+            if item.title:
+                st.markdown(_md_escape(item.title))
             st.caption(" · ".join(d for d in details if d) or "Sem detalhes informados")
             st.caption(f"{item.contract}" + (f" · {item.notes}" if item.notes else ""))
         with right:
@@ -447,12 +519,13 @@ def _save_load() -> None:
 
 def shortlist_section(f: SearchFilters, demo: bool) -> None:
     st.markdown("#### Minha lista de imóveis")
-    st.caption("Cole aqui os anúncios que você encontrou nos portais. O painel ordena do menor para o maior "
-               "preço, calcula €/m² e o custo de entrada estimado e acompanha um checklist por anúncio. "
-               "O painel não busca nem confere anúncios: os dados são os que você informar.")
+    st.caption("Traga para cá os anúncios dos portais com o botão de captura (ou um a um, à mão). O painel "
+               "ordena do menor para o maior preço, calcula €/m² e o custo de entrada estimado e acompanha um "
+               "checklist por anúncio. O painel não confere anúncios: os dados são os que aparecem no portal.")
     if demo:
         st.info("Disponível com código de acesso.", icon=":material/lock:")
         return
+    _capture_section(f)
     _add_form(f)
     _save_load()
 
@@ -558,8 +631,9 @@ def checklist_section(demo: bool) -> None:
 
 def footer() -> None:
     html_block(
-        '<div class="ar-foot">O AlquilerRadar España não coleta, armazena nem verifica anúncios: os botões abrem '
-        "as buscas nos sites oficiais dos portais, onde estão os anúncios e as condições de cada um. "
+        '<div class="ar-foot">O AlquilerRadar España não acessa os portais nem verifica anúncios: os botões abrem '
+        "as buscas nos sites oficiais, e a captura lê só a página que você abriu no seu navegador. A sua lista "
+        "fica nesta sessão (baixe o CSV para guardar). Confira sempre o anúncio original antes de decidir. "
         "Os valores da calculadora são estimativas editáveis e não substituem a leitura do contrato nem "
         "orientação jurídica. Preços de referência só aparecem quando há fonte, link e data.</div>"
     )

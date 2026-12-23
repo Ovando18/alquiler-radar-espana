@@ -209,3 +209,56 @@ def test_csv_ignores_bad_rows():
     data = "url;price\nhttps://www.pisos.com/a;900\nsem-link;800\nhttps://www.pisos.com/b;abc\n".encode()
     items, skipped = shortlist.from_csv(data)
     assert len(items) == 1 and skipped == 2
+
+
+# --- Captura pelo navegador --------------------------------------------------------------
+import json  # noqa: E402
+
+from core import capture  # noqa: E402
+
+
+def _payload(src, items):
+    return capture.MARK + json.dumps({"v": 1, "src": src, "items": items})
+
+
+def test_capture_parse_ok():
+    text = _payload("https://www.fotocasa.es/es/alquiler/viviendas/valencia/todas-las-zonas/l", [
+        {"u": "https://www.fotocasa.es/es/alquiler/vivienda/valencia/a/1/d", "p": 1100, "m": 70, "r": 2, "b": 1,
+         "t": "Piso en Ruzafa"},
+        {"u": "https://www.fotocasa.es/es/alquiler/vivienda/valencia/b/2/d", "p": 850},
+        {"u": "https://www.fotocasa.es/es/alquiler/vivienda/valencia/b/2/d", "p": 850},   # repetido
+        {"u": "https://golpe.example/x", "p": 300},                                         # outro site
+        {"u": "http://www.fotocasa.es/x", "p": 900},                                        # sem https
+        {"u": "https://www.fotocasa.es/y", "p": "abc"},                                     # sem preço
+    ])
+    res = capture.parse(text, CONTRACT_LONG)
+    assert res.portal == "Fotocasa" and not res.errors
+    assert [i.price for i in res.items] == [1100, 850]
+    assert res.items[0].title == "Piso en Ruzafa" and res.items[0].bedrooms == 2 and res.items[0].size_m2 == 70
+    assert res.skipped_foreign == 1 and res.skipped_invalid == 3
+
+
+def test_capture_rejects_bad_input():
+    assert capture.parse("", CONTRACT_LONG).errors
+    assert capture.parse("https://www.idealista.com/x", CONTRACT_LONG).errors
+    assert capture.parse(capture.MARK + "{quebrado", CONTRACT_LONG).errors
+    foreign = _payload("https://site-falso.example/busca", [{"u": "https://site-falso.example/a", "p": 500}])
+    res = capture.parse(foreign, CONTRACT_LONG)
+    assert res.errors and not res.items
+
+
+def test_capture_outside_filters():
+    item = shortlist.Item(url="https://www.pisos.com/a", price=900, bedrooms=2)
+    assert not capture.outside_filters(item, 800, 1200, (2, 3))
+    assert capture.outside_filters(item, 1000, 1200, ())
+    assert capture.outside_filters(item, 800, 1200, (1,))
+    big = shortlist.Item(url="https://www.pisos.com/b", price=900, bedrooms=5)
+    assert not capture.outside_filters(big, 800, 1200, (4,))          # 4+ inclui 5
+    unknown = shortlist.Item(url="https://www.pisos.com/c", price=900)
+    assert not capture.outside_filters(unknown, 800, 1200, (1,))      # sem quartos lidos: não descarta
+
+
+def test_bookmarklet_is_single_line_url():
+    url = capture.bookmarklet_url()
+    assert url.startswith("javascript:") and "\n" not in url and " " not in url and "#" not in url
+    assert "fetch(" not in url and "XMLHttpRequest" not in url   # não envia nada a servidor

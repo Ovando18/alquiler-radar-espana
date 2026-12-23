@@ -14,6 +14,13 @@ O painel **não coleta anúncios**: ele ajuda a montar a busca e a se preparar p
   Yaencontre e Milanuncios aparecem para toda a Espanha. Spotahome e HousingAnywhere (média
   temporada) só aparecem nas cidades listadas em `MID_TERM_CITIES` (`core/portals.py`) e quando
   o contrato é "Todos" ou "Alquiler temporal".
+- **Captura de anúncios pelo navegador**: um botão "Capturar anúncios", instalado uma vez na barra
+  de favoritos, lê a página de resultados que a pessoa abriu no portal e copia os anúncios (preço,
+  m², quartos, banheiros, título e link). Colando no painel, todos entram na lista de uma vez,
+  sem anúncios fora da faixa de preço/quartos. O servidor do painel não acessa os portais (eles
+  bloqueiam servidores na nuvem); a leitura acontece no navegador da pessoa, e nada é enviado a
+  outro servidor. A leitura é genérica (dados estruturados da página ou cards com preço) e ainda
+  precisa ser confirmada em cada portal real.
 - **Minha lista de imóveis**: a pessoa cola o link de cada anúncio que encontrou nos portais e
   informa preço, área e quartos. O painel ordena do menor para o maior preço, calcula €/m² e o
   custo de entrada estimado, mostra o botão para o anúncio oficial e um checklist curto por anúncio.
@@ -53,7 +60,9 @@ alquiler-radar-espana/
 │   ├── locations.py           # Comunidades → províncias → municípios (sem preços)
 │   ├── portals.py             # Portais, cobertura e montagem dos links
 │   ├── references.py          # Preço de referência com fonte, link e data
-│   └── shortlist.py           # Minha lista de imóveis (validação, ordem, custo, CSV)
+│   ├── shortlist.py           # Minha lista de imóveis (validação, ordem, custo, CSV)
+│   ├── capture.py             # Leitura da captura colada + favorito "Capturar anúncios"
+│   └── capturar.js            # Script do favorito (roda no navegador da pessoa)
 ├── data/precos_referencia.json
 ├── tools/gerar_codigo.py      # Gera um código de acesso para colar nos secrets
 ├── tests/test_core.py
